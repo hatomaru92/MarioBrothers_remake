@@ -1,0 +1,1246 @@
+スマホで開くと、ファイアを打つボタンがなく、ファイアを使えないので修正してください。
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Super Mario Bros 1-1</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  font-family: 'Courier New', monospace;
+  overflow: hidden;
+}
+#gameContainer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+#hud {
+  width: 512px;
+  background: #000;
+  color: #fff;
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  padding: 6px 16px;
+  display: flex;
+  justify-content: space-between;
+}
+canvas {
+  display: block;
+  image-rendering: pixelated;
+  cursor: none;
+}
+#touchControls {
+  display: none;
+  width: 512px;
+  height: 120px;
+  background: rgba(0,0,0,0.8);
+  position: relative;
+}
+#overlay {
+  position: absolute;
+  top: 0; left: 0;
+  width: 512px; height: 448px;
+  background: rgba(0,0,0,0.7);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  z-index: 10;
+}
+#overlay h1 { font-size: 28px; margin-bottom: 8px; color: #f90; letter-spacing: 3px; }
+#overlay p { font-size: 13px; margin: 4px 0; color: #ccc; }
+#overlay .start-btn {
+  margin-top: 20px;
+  background: #e00;
+  color: #fff;
+  border: none;
+  padding: 10px 30px;
+  font-size: 15px;
+  font-family: inherit;
+  font-weight: bold;
+  cursor: pointer;
+  letter-spacing: 2px;
+  border-radius: 3px;
+}
+#overlay .start-btn:hover { background: #f33; }
+@media (max-width: 540px) {
+  #hud, #touchControls { width: 100vw; }
+  canvas { width: 100vw; height: auto; }
+  #touchControls { display: flex !important; }
+  #overlay { width: 100vw; }
+}
+</style>
+</head>
+<body>
+<div id="gameContainer">
+  <div id="hud">
+    <span>SCORE <span id="score">000000</span></span>
+    <span>🪙 <span id="coins">00</span></span>
+    <span>WORLD 1-1</span>
+    <span>TIME <span id="timer">400</span></span>
+    <span>×<span id="lives">3</span></span>
+  </div>
+  <canvas id="gameCanvas" width="512" height="448"></canvas>
+  <div id="touchControls">
+    <button id="btnLeft"  style="position:absolute;left:10px; bottom:15px;width:60px;height:60px;background:rgba(255,255,255,0.25);border:2px solid rgba(255,255,255,0.4);border-radius:50%;color:#fff;font-size:22px;">◀</button>
+    <button id="btnRight" style="position:absolute;left:85px;bottom:15px;width:60px;height:60px;background:rgba(255,255,255,0.25);border:2px solid rgba(255,255,255,0.4);border-radius:50%;color:#fff;font-size:22px;">▶</button>
+    <button id="btnFire"  style="position:absolute;right:150px;bottom:15px;width:60px;height:60px;background:rgba(255,200,0,0.35);border:2px solid rgba(255,200,0,0.5);border-radius:50%;color:#fff;font-size:13px;font-weight:bold;">FIRE</button>
+    <button id="btnDash"  style="position:absolute;right:80px;bottom:15px;width:60px;height:60px;background:rgba(255,100,100,0.35);border:2px solid rgba(255,100,100,0.5);border-radius:50%;color:#fff;font-size:13px;font-weight:bold;">RUN</button>
+    <button id="btnJump"  style="position:absolute;right:10px;bottom:15px;width:60px;height:60px;background:rgba(100,100,255,0.35);border:2px solid rgba(100,100,255,0.5);border-radius:50%;color:#fff;font-size:13px;font-weight:bold;">JUMP</button>
+  </div>
+  <div id="overlay">
+    <h1>SUPER MARIO</h1>
+    <p style="font-size:16px;color:#f90;margin:6px 0;">WORLD 1-1</p>
+    <p>← → / A D : 移動 &nbsp; Z / Space : ジャンプ</p>
+    <p>X / Shift : ダッシュ &nbsp; B : ファイアボール</p>
+    <button class="start-btn" onclick="startGame()">GAME START</button>
+  </div>
+</div>
+
+<script>
+const W = 512, H = 448, T = 32;
+const GRAVITY = 0.6;
+const GRAVITY_APEX = 0.4;
+const MAX_FALL = 10.4;
+const JUMP_VY = -10.4;
+const JUMP_HOLD_FRAMES = 12;
+const JUMP_HOLD_BOOST = -0.5;
+const WALK_ACCEL = 0.4, WALK_MAX = 2.5;
+const DASH_ACCEL = 0.6, DASH_MAX = 5.0;
+const DECEL_WALK = 0.3, DECEL_DASH = 0.45, DECEL_BRAKE = 0.6;
+const BOUNCE_VY = -4.0;
+const INVINCIBLE_FRAMES = 60;
+const SKY = '#5c94fc';
+
+const MAP_COLS = 212;
+const MAP_ROWS = 14;
+
+function buildMap() {
+  const m = [];
+  for(let r=0;r<MAP_ROWS;r++) m.push(new Array(MAP_COLS).fill(0));
+  const g = 13;
+
+  // ── 地面 ──────────────────────────────────────
+  // 区間1: col 0-68
+  for(let c=0;c<=68;c++) m[g][c]=1;
+  // 穴1: col 69-71 (3マス)
+  // 区間2: col 72-79
+  for(let c=72;c<=79;c++) m[g][c]=1;
+  // 穴2: col 80-82 (3マス)
+  // 区間3: col 83-163
+  for(let c=83;c<=163;c++) m[g][c]=1;
+  // 穴3: col 155-157（後半序盤・土管と離れた位置）
+  for(let c=155;c<=157;c++) m[g][c]=0;
+  // 区間: col 158-172
+  for(let c=158;c<=172;c++) m[g][c]=1;
+  // 穴4: col 173-175（後半中盤）
+  for(let c=173;c<=175;c++) m[g][c]=0;
+  // 区間5: col 176-末尾
+  for(let c=176;c<MAP_COLS;c++) m[g][c]=1;
+
+  // ── ?ブロック・レンガ (row=8, 地上5マス上) ────
+  // col16: ?（キノコ）
+  m[8][16]=3;
+  // col20-22: レンガ・?・レンガ
+  m[8][20]=2; m[8][21]=10; m[8][22]=2; // col21はコイン?
+  // col23: レンガ（スターではなくレンガに変更）
+  m[8][23]=2;
+  // col24: レンガ
+  m[8][24]=2;
+
+  // スター隠しブロック: row4 col77（穴②越え直後の空中・見つけにくい位置）
+  m[4][77]=9;
+
+  // ── ?ブロック高い位置 (row=4) ─────────────────
+  // col21: マルチコインブロック（高い位置・オレンジ色）
+  m[4][21]=11;
+
+  // ── レンガ群 (row=8) ──────────────────────────
+  // col78-81: レンガ?レンガレンガ
+  m[8][78]=2; m[8][79]=10; m[8][80]=2; m[8][81]=2; // col79はコイン?
+
+  // ── パイプ ────────────────────────────────────
+  setpipe(m,28,11);  // 高さ2 (row11-13)
+  setpipe(m,38,10);  // 高さ3 (row10-13)
+  setpipe(m,46,9);   // 高さ4 (row9-13)
+  setpipe(m,57,9);   // 高さ4 (row9-13)
+
+  // ── コイン列 ──────────────────────────────────
+  // row10 col 29-34
+  for(let c=29;c<=34;c++){ if(c===38||c===39) continue; m[10][c]=4; }
+  // row12 col 44-47
+  for(let c=44;c<=47;c++){ if(c===46||c===47) continue; m[12][c]=4; }
+
+  // ── 中盤の足場・ブロック ──────────────────────
+  // row8 col91-93: レンガ
+  m[8][91]=2; m[8][92]=2; m[8][93]=2;
+  // row6 col91: ?
+  m[6][91]=3;
+  // row8 col94-96: レンガ
+  m[8][94]=2; m[8][95]=11; m[8][96]=2; // col95はマルチコインブロック
+
+  // row8 col101: ?ブロック
+  m[8][101]=3;
+  // row8 col106-108: レンガ
+  m[8][106]=2; m[8][107]=2; m[8][108]=2;
+
+  // ── 空中足場 (row=4) ──────────────────────────
+  // col118-123: レンガ
+  for(let c=118;c<=123;c++) m[4][c]=2;
+
+  // ── 後半追加ブロック ──────────────────────────
+  // col140-143 row8: レンガ
+  m[8][140]=2; m[8][141]=2; m[8][142]=2; m[8][143]=2;
+  // col148 row8: ?ブロック（アイテム）
+  m[8][148]=3;
+  // col160-162 row4: 空中レンガ（穴越えジャンプ台）
+  m[4][160]=2; m[4][161]=2; m[4][162]=2;
+  // col168-170 row8: レンガ
+  m[8][168]=2; m[8][169]=2; m[8][170]=2;
+
+  // ── 後半パイプ ────────────────────────────────
+  setpipe(m,163,9);
+  setpipe(m,179,9);
+
+  // ── 後半ブロック群 ────────────────────────────
+  // row8 col130-136: レンガ・?・?・レンガ
+  m[8][130]=2; m[8][131]=10; m[8][132]=10; m[8][133]=2; // col131,132はコイン?
+  // row4 col130-136: 高い?ブロック群
+  for(let c=130;c<=136;c++) m[4][c]=2;
+  m[4][130]=10; m[4][136]=10; // 後半高い?をコイン?に
+
+  // ── ゴール前の階段 ────────────────────────────
+  // 階段: col196-203 (8段)、ポールとの間に4マス空ける
+  for(let s=0;s<8;s++){
+    for(let r=13-s;r<=13;r++){
+      m[r][196+s]=1;
+    }
+  }
+
+  // ── 旗ポール台 ────────────────────────────────
+  m[13][208]=1;
+
+  // ── 隠しブロック ─────────────────────────────
+  m[6][24]=7; // 隠しコイン（レンガ右端の上）
+
+  return m;
+}
+
+function setpipe(m,col,topRow){
+  m[topRow][col]=5; m[topRow][col+1]=5;
+  for(let r=topRow+1;r<=13;r++){ m[r][col]=6; m[r][col+1]=6; }
+}
+
+let canvas, ctx, map, camera, mario, enemies, items, fireballs, particles, floatTexts;
+let score, coins, lives, timer, timerTick, gameState, frame;
+let jumpHoldCount, wasOnGround;
+const keys = {}, prevKeys = {};
+const blockAnims = [];
+let mcTimers = {}; // マルチコインブロックのタイマー
+
+function startGame(){
+  document.getElementById('overlay').style.display='none';
+  stopBGM();
+  lives=3; // 新規ゲーム開始時のみ残機リセット
+  initGame();
+  // 多重ループ防止：未起動のときだけ requestAnimationFrame を呼ぶ
+  if(!loopRunning){
+    loopRunning=true;
+    requestAnimationFrame(loop);
+  }
+  startBGM();
+}
+
+function initGame(){
+  canvas = document.getElementById('gameCanvas');
+  ctx = canvas.getContext('2d');
+  map = buildMap();
+  camera = {x:0};
+  mario = createMario();
+  enemies = createEnemies();
+  items=[]; fireballs=[]; particles=[]; floatTexts=[];
+  blockAnims.length=0;
+  mcTimers={}; // マルチコインブロックのタイマー管理
+  score=0; coins=0; timer=400; timerTick=0;
+  gameState='play'; frame=0; jumpHoldCount=0; wasOnGround=false;
+  updateHUD();
+}
+
+function createMario(){
+  // グラウンドはrow=13(y=13*T=416)。マリオh=32なのでy=416-32=384
+  return {x:3*T,y:13*T-32,vx:0,vy:0,w:24,h:32,
+    state:'small',onGround:false,jumping:false,facing:1,
+    invincible:0,starInvincible:0,dead:false,deathTimer:0,
+    animFrame:0,animTick:0,goalTimer:0,goalY:0,skidding:false,
+    transformTimer:0};
+}
+
+function createEnemies(){
+  const list=[];
+  // 原作1-1の敵配置（近似）
+  // クリボー
+  const goombaX=[22,23,  // 序盤2体
+                 62,63,   // パイプ後2体
+                 86,87,   // 穴後2体
+                 95,      // 中盤1体
+                 111,     // 中盤後半
+                 117,     // 足場前
+                 141,142, // 後半追加2体
+                 152,153, // 後半2体
+                 159,     // 後半穴前
+                 169,     // 後半穴後
+                 185,186];// 終盤2体
+  for(const cx of goombaX){
+    list.push({type:'goomba',x:cx*T,y:13*T-32,vx:-1.0,vy:0,w:32,h:32,
+      alive:true,squished:false,squishTimer:0,onGround:false,facing:-1});
+  }
+  // ノコノコ
+  const koopaX=[30,   // 最初のパイプ前
+                73,   // 穴越え後
+                148,  // 後半パイプ前
+                176,  // 後半穴越え後
+                192]; // 終盤
+  for(const cx of koopaX){
+    list.push({type:'koopa',x:cx*T,y:13*T-48,vx:-1.0,vy:0,w:28,h:48,
+      alive:true,shelled:false,shellMoving:false,shellVx:0,onGround:false,facing:-1});
+  }
+  return list;
+}
+
+document.addEventListener('keydown',e=>{
+  keys[e.code]=true;
+  if(['Space','ArrowLeft','ArrowRight','ArrowUp'].includes(e.code)) e.preventDefault();
+});
+document.addEventListener('keyup',e=>{ keys[e.code]=false; });
+
+function setupTouch(){
+  const m2={btnLeft:['ArrowLeft','KeyA'],btnRight:['ArrowRight','KeyD'],
+             btnDash:['ShiftLeft','KeyX'],btnJump:['KeyZ','Space'],
+             btnFire:['KeyB']};
+  for(const [id,codes] of Object.entries(m2)){
+    const el=document.getElementById(id); if(!el) continue;
+    el.addEventListener('touchstart',e=>{e.preventDefault();codes.forEach(c=>keys[c]=true);},{passive:false});
+    el.addEventListener('touchend',  e=>{e.preventDefault();codes.forEach(c=>keys[c]=false);},{passive:false});
+  }
+}
+setupTouch();
+
+function keyDown(code){ return !!keys[code]; }
+function keyPressed(code){ return keys[code]&&!prevKeys[code]; }
+
+function tileAt(tx,ty){
+  if(tx<0||ty<0||tx>=MAP_COLS||ty>=MAP_ROWS) return 0; // マップ外は常にエア（穴への落下を正しく検出するため）
+  return map[ty][tx];
+}
+function isSolid(t){ return t===1||t===2||t===3||t===8||t===5||t===6||t===7||t===9||t===10||t===11; }
+
+function moveEntity(e,solidCheck){
+  e.x+=e.vx;
+  const tx0=Math.floor(e.x/T), tx1=Math.floor((e.x+e.w-1)/T);
+  // X衝突の垂直範囲: e.y+e.h-2 で足元の着地面行をX判定から除外
+  // （ブロック上面にいるとき横移動で引っかかるのを防ぐ）
+  const ty0=Math.floor(e.y/T), ty1=Math.floor((e.y+e.h-2)/T);
+  if(e.vx>0){
+    for(let ty=ty0;ty<=ty1;ty++){
+      if(isSolid(tileAt(tx1,ty))&&solidCheck){
+        e.x=tx1*T-e.w;
+        if(e.type==='goomba'||e.type==='koopa'){e.vx*=-1;e.facing*=-1;}
+        else if(e.type==='mushroom'){e.vx*=-1;} // キノコは壁で反転
+        else e.vx=0;
+        break;
+      }
+    }
+  } else if(e.vx<0){
+    for(let ty=ty0;ty<=ty1;ty++){
+      if(isSolid(tileAt(tx0,ty))&&solidCheck){
+        e.x=tx0*T+T;
+        if(e.type==='goomba'||e.type==='koopa'){e.vx*=-1;e.facing*=-1;}
+        else if(e.type==='mushroom'){e.vx*=-1;} // キノコは壁で反転
+        else e.vx=0;
+        break;
+      }
+    }
+  }
+  e.y+=e.vy;
+  const tx0b=Math.floor(e.x/T), tx1b=Math.floor((e.x+e.w-1)/T);
+  e.onGround=false;
+  if(e.vy>0){
+    const ty1b=Math.floor((e.y+e.h)/T);
+    for(let tx=tx0b;tx<=tx1b;tx++){
+      if(isSolid(tileAt(tx,ty1b))&&solidCheck){
+        e.y=ty1b*T-e.h; e.vy=0; e.onGround=true; break;
+      }
+    }
+  } else if(e.vy<0){
+    const ty0b=Math.floor(e.y/T);
+    let hitTx=-1,hitTy=-1;
+    for(let tx=tx0b;tx<=tx1b;tx++){
+      if(isSolid(tileAt(tx,ty0b))&&solidCheck){
+        e.y=ty0b*T+T; e.vy=0;
+        hitTx=tx; hitTy=ty0b; break;
+      }
+    }
+    if(hitTx>=0&&e===mario) activateBlock(hitTx,hitTy);
+  }
+}
+
+// 同一ジャンプ上昇フェーズでの重複activate防止
+// mario.vy>=0（頂点到達・下降）になったらリセット
+const _activatedInJump = new Set();
+
+function activateBlock(tx,ty){
+  const blockKey = `${tx}_${ty}`;
+  if(_activatedInJump.has(blockKey)) return;
+  _activatedInJump.add(blockKey);
+  const t=tileAt(tx,ty);
+  if(t===3){
+    map[ty][tx]=8;
+    // スーパー・ファイア時はファイアフラワー、チビ時はキノコ
+    const itemType = mario.state==='small' ? 'mushroom' : 'fireflower';
+    spawnItem(tx*T,ty*T,itemType);
+    spawnBlockAnim(tx,ty);
+    addScore(200,tx*T,ty*T);
+  } else if(t===2){
+    if(mario.state==='small') spawnBlockAnim(tx,ty);
+    else { map[ty][tx]=0; spawnBrickParticles(tx,ty); }
+  } else if(t===7){
+    map[ty][tx]=8;
+    spawnItem(tx*T,ty*T,'coin');
+    spawnBlockAnim(tx,ty);
+    addScore(200,tx*T,ty*T);
+  } else if(t===10){
+    // コイン?ブロック: 叩くとコインが出る
+    map[ty][tx]=8;
+    coins++; updateHUD(); addScore(200,tx*T,ty*T); seCoin();
+    // コインアニメーション（上に飛び出す）
+    floatTexts.push({x:tx*T+T/2,y:ty*T-T,text:'🪙',life:40,vy:-2});
+    spawnBlockAnim(tx,ty);
+  } else if(t===11){
+    // マルチコインブロック: 1回叩いたらタイマー(10秒=600frame)開始
+    // タイマー中は叩くたびにコイン、タイマー終了で使用済みに
+    const key=ty*1000+tx;
+    if(mcTimers[key]===undefined){
+      // 初回: タイマー開始
+      mcTimers[key]=600; // 10秒
+    }
+    if(mcTimers[key]>0){
+      coins++; updateHUD(); addScore(200,tx*T,ty*T); seCoin();
+      floatTexts.push({x:tx*T+T/2,y:ty*T-T,text:'🪙',life:40,vy:-2});
+      spawnBlockAnim(tx,ty);
+    } else {
+      // タイマー切れ → 使用済みに
+      map[ty][tx]=8;
+    }
+  } else if(t===9){
+    map[ty][tx]=8;
+    spawnItem(tx*T,ty*T,'star');
+    spawnBlockAnim(tx,ty);
+  }
+}
+
+function spawnItem(x,y,type){
+  items.push({x,y:y-T,startY:y,type,vx:type==='mushroom'?1.5:0,vy:0,
+    w:T,h:T,alive:true,emerging:true,emergeTimer:0,onGround:false});
+  // 出現時のキラキラパーティクル
+  for(let i=0;i<6;i++){
+    const angle = (i/6)*Math.PI*2;
+    particles.push({x:x+T/2, y:y, vx:Math.cos(angle)*1.5, vy:Math.sin(angle)*1.5-2,
+      col:'#fff700', life:30});
+  }
+}
+
+function spawnBlockAnim(tx,ty){
+  blockAnims.push({tx,ty,timer:12,oy:0});
+}
+
+function spawnBrickParticles(tx,ty){
+  for(let i=0;i<6;i++){
+    const a=Math.random()*Math.PI*2, spd=2+Math.random()*3;
+    particles.push({x:tx*T+T/2,y:ty*T+T/2,vx:Math.cos(a)*spd,vy:Math.sin(a)*spd-4,life:50,col:'#c84c0c'});
+  }
+}
+
+function addScore(pts,x,y){
+  score+=pts;
+  floatTexts.push({x,y,text:pts.toString(),life:60,vy:-1.5});
+  updateHUD();
+}
+
+let lastTime=0;
+let loopRunning=false;
+function loop(ts){
+  const dt=ts-lastTime; lastTime=ts;
+  if(gameState!=='gameover') update();
+  draw();
+  Object.assign(prevKeys,keys);
+  requestAnimationFrame(loop);
+}
+
+function update(){
+  frame++;
+  timerTick++;
+  if(timerTick>=60){ timerTick=0; timer=Math.max(0,timer-1); updateHUD(); }
+  if(timer===0&&gameState==='play') killMario();
+  if(gameState==='goal') timerTick=0; // ゴール中はタイマー停止
+  if(gameState==='play') updatePlay();
+  else if(gameState==='dead') updateDead();
+  else if(gameState==='goal') updateGoal();
+}
+
+function updatePlay(){
+  updateMario();
+  updateEnemies();
+  // ★ FIX 1: 衝突判定をupdatePlay()内（update側）に移動
+  // 甲羅踏み処理（checkMarioEnemyCollisions は変更禁止のため事前に処理）
+  // ・甲羅静止を踏む → 蹴り出す
+  // ・甲羅走行中を踏む → 逆方向に蹴り直す
+  if(!mario.dead && mario.invincible===0){
+    for(const e of enemies){
+      if(!e.alive || e.type!=='koopa' || !e.shelled) continue;
+      if(!rectsOverlap(mario,e)) continue;
+      const prevBottom = mario.prevY + mario.h;
+      const prevVy = mario.prevVy ?? 0;
+      const stomp = prevVy > 0 && prevBottom <= e.y + e.h * 0.75;
+      if(stomp){
+        // 静止中 → 蹴り出す、走行中 → 逆方向に蹴り直す
+        e.shellMoving = true;
+        e.shellVx = mario.x < e.x ? 8 : -8;
+        mario.vy = BOUNCE_VY;
+        seStomp();
+        break;
+      }
+    }
+  }
+  checkMarioEnemyCollisions();
+  // スター無敵中は全敵を倒す
+  if(mario.starInvincible>0){
+    for(const e of enemies){
+      if(!e.alive) continue;
+      if(rectsOverlap(mario,e)){ e.alive=false; addScore(200,e.x,e.y); }
+    }
+  }
+  updateItems();
+  updateFireballs();
+  updateParticles();
+  updateBlockAnims();
+  updateMcTimers();
+  updateCamera();
+  checkGoal();
+}
+
+function updateMario(){
+  if(mario.dead) return;
+  const dash=keyDown('ShiftLeft')||keyDown('ShiftRight')||keyDown('KeyX');
+  const left=keyDown('ArrowLeft')||keyDown('KeyA');
+  const right=keyDown('ArrowRight')||keyDown('KeyD');
+  const jumpKey=keyDown('KeyZ')||keyDown('Space');
+  const jumpPress=keyPressed('KeyZ')||keyPressed('Space');
+  const firePress=keyPressed('KeyB');
+
+  const maxSpd=dash?DASH_MAX:WALK_MAX;
+  const accel=dash?DASH_ACCEL:WALK_ACCEL;
+
+  mario.skidding=false;
+  if(right&&!left){
+    mario.facing=1;
+    if(mario.vx<-0.5){ mario.skidding=true; mario.vx+=DECEL_BRAKE; }
+    else mario.vx=Math.min(mario.vx+accel,maxSpd);
+  } else if(left&&!right){
+    mario.facing=-1;
+    if(mario.vx>0.5){ mario.skidding=true; mario.vx-=DECEL_BRAKE; }
+    else mario.vx=Math.max(mario.vx-accel,-maxSpd);
+  } else {
+    const decel=dash?DECEL_DASH:DECEL_WALK;
+    if(mario.vx>0) mario.vx=Math.max(0,mario.vx-decel);
+    else if(mario.vx<0) mario.vx=Math.min(0,mario.vx+decel);
+  }
+
+  if(jumpPress&&mario.onGround){
+    mario.vy=JUMP_VY; mario.jumping=true; jumpHoldCount=0; mario.onGround=false;
+    seJump();
+  }
+  if(jumpKey&&mario.jumping&&jumpHoldCount<JUMP_HOLD_FRAMES){
+    mario.vy+=JUMP_HOLD_BOOST; jumpHoldCount++;
+  }
+  if(!jumpKey) mario.jumping=false;
+
+  const apex=Math.abs(mario.vy)<2.0;
+  mario.vy+=apex?GRAVITY_APEX:GRAVITY;
+  mario.vy=Math.min(mario.vy,MAX_FALL);
+
+  if(firePress&&mario.state==='fire'&&fireballs.filter(f=>f.alive).length<2){
+    fireballs.push({x:mario.x+mario.w/2,y:mario.y+mario.h/2,
+      vx:mario.facing*5.0,vy:-3.0,w:12,h:12,alive:true,bounces:0});
+    seFireball();
+  }
+
+  wasOnGround=mario.onGround;
+  mario.prevY  = mario.y;   // moveEntity前のY座標を保存（踏み判定に使用）
+  mario.prevVy = mario.vy;  // moveEntity前のvyを保存
+  moveEntity(mario,true);
+
+  // 上昇フェーズ終了の判定はmoveEntity前のvyで行う
+  // （moveEntity内でvy=0にリセットされるため、mario.vyは使えない）
+  // prevVy>0（下降中）またはonGround（着地）のときにリセット
+  if(mario.prevVy>0 || mario.onGround) _activatedInJump.clear();
+  if(mario.y>H) killMario(); // 画面下端を出たら即ミス
+  if(mario.invincible>0) mario.invincible--;
+  if(mario.starInvincible>0) mario.starInvincible--;
+
+  mario.animTick++;
+  if(mario.animTick>6){ mario.animTick=0; mario.animFrame=(mario.animFrame+1)%4; }
+  mario.x=Math.max(camera.x,mario.x);
+
+  // スーパー化トランジション（45frame かけてチビ⇔スーパーを交互に点滅）
+  if(mario.transformTimer>0){
+    mario.transformTimer--;
+    const t=mario.transformTimer;
+    // 最初の30frameは点滅（4frameごとに切り替え）、残り15frameでスーパー確定
+    if(t>15){
+      mario.state = Math.floor(t/4)%2===0 ? 'super' : 'small';
+      // 表示サイズは常にsmall（点滅中は見た目だけ変える）
+      mario.h=32; mario.y=13*T-32;
+    } else {
+      // 最後の15frameでスーパーに確定し、Y座標補正
+      mario.state='super';
+      if(mario.h!==64){
+        mario.h=64;
+        mario.y=Math.min(mario.y, 13*T-64);
+      }
+    }
+  }
+}
+
+function killMario(){
+  if(mario.dead) return;
+  mario.dead=true; mario.vy=-10; mario.vx=0;
+  gameState='dead'; mario.deathTimer=120;
+  stopBGM(); seDead();
+}
+
+function updateDead(){
+  mario.vy+=0.5; mario.y+=mario.vy; mario.deathTimer--;
+  if(mario.deathTimer<=0){
+    lives--; updateHUD();
+    if(lives<=0){ gameState='gameover'; showGameOver(); }
+    else { initGame(); startBGM(); }
+  }
+}
+
+function updateGoal(){
+  mario.goalTimer++;
+  if(mario.goalTimer<90) mario.y+=3;
+  else if(mario.goalTimer===90){ mario.x+=40; mario.facing=1; }
+}
+
+function checkGoal(){
+  const poleX=207*T;
+  if(mario.x+mario.w>poleX&&mario.x<poleX+16){
+    const poleTopY=2*T, poleH=11*T;
+    const ratio=(mario.y-poleTopY)/poleH;
+    let bonus=500;
+    if(ratio<0.2) bonus=5000;
+    else if(ratio<0.6) bonus=2000;
+    // ゴールスコアをスクリーン中央固定座標で表示（カメラ追従・画面外を防ぐ）
+    const goalDisplayX = camera.x + W/2;
+    const timeBonus = timer*50;
+    addScore(bonus, goalDisplayX, H/2 - 40);
+    if(timeBonus>0) addScore(timeBonus, goalDisplayX, H/2 - 70);
+    gameState='goal'; mario.goalTimer=0; mario.vx=0; mario.vy=0;
+    timer=0; updateHUD(); // ゴール後は残り時間を0に
+    stopBGM(); seGoal();
+    setTimeout(()=>showGoal(),3000);
+  }
+}
+
+function updateEnemies(){
+  for(const e of enemies){
+    if(!e.alive) continue;
+    if(e.type==='goomba'){
+      if(e.squished){ e.squishTimer--; if(e.squishTimer<=0) e.alive=false; continue; }
+      e.vy+=GRAVITY; e.vy=Math.min(e.vy,MAX_FALL);
+      moveEntity(e,true);
+      const ftx=Math.floor((e.x+(e.vx>0?e.w:0))/T);
+      const bty=Math.floor((e.y+e.h)/T);
+      if(tileAt(ftx,bty)===0&&e.onGround){ e.vx*=-1; e.facing*=-1; }
+    } else if(e.type==='koopa'){
+      if(e.shelled&&!e.shellMoving){ e.vy+=GRAVITY; moveEntity(e,true); continue; }
+      if(e.shelled&&e.shellMoving){
+        const prevVx = e.shellVx;
+        e.vx=e.shellVx; e.vy+=GRAVITY; moveEntity(e,true);
+        // moveEntity内でvx反転していたらshellVxも反転（壁バウンド）
+        if(Math.sign(e.vx) !== Math.sign(prevVx) || (e.vx===0 && prevVx!==0)){
+          e.shellVx = -prevVx;
+          e.vx = e.shellVx;
+        }
+        for(const oe of enemies){
+          if(oe===e||!oe.alive) continue;
+          if(rectsOverlap(e,oe)){ oe.alive=false; addScore(200,oe.x,oe.y); }
+        }
+        continue;
+      }
+      e.vy+=GRAVITY; e.vy=Math.min(e.vy,MAX_FALL);
+      moveEntity(e,true);
+      const ftx=Math.floor((e.x+(e.vx>0?e.w:0))/T);
+      const bty=Math.floor((e.y+e.h)/T);
+      if(tileAt(ftx,bty)===0&&e.onGround){ e.vx*=-1; e.facing*=-1; }
+    }
+  }
+}
+
+function updateItems(){
+  for(const it of items){
+    if(!it.alive) continue;
+    if(it.emerging){
+      it.emergeTimer++;
+      it.y=it.startY-it.emergeTimer*(T/30);
+      if(it.emergeTimer>=30){ it.emerging=false; it.y=it.startY-T; }
+      continue;
+    }
+    if(it.type==='mushroom'){
+      it.vy+=GRAVITY; it.vy=Math.min(it.vy,MAX_FALL);
+      moveEntity(it,true);
+      if(it.x<0||it.x>MAP_COLS*T) it.alive=false;
+    }
+    if(rectsOverlap(mario,it)){
+      it.alive=false;
+      if(it.type==='mushroom'){
+        if(mario.state==='small'){
+          mario.transformTimer=45; // 45frame のトランジション開始
+        }
+        addScore(1000,mario.x,mario.y-30); sePowerup();
+      } else if(it.type==='star'){
+        mario.starInvincible=1200; // 仕様：スター状態継続時間を2倍に
+        addScore(1000,mario.x,mario.y-30); sePowerup();
+      } else if(it.type==='fireflower'){
+        // チビ→スーパー→ファイアの順に昇格
+        if(mario.state==='small'){
+          mario.transformTimer=45; // まずスーパーへトランジション
+          // transformTimer完了後にfireにする必要があるが、
+          // シンプルに即ファイアにする（スーパー経由はスキップ）
+          mario.state='fire'; mario.h=64; mario.y=Math.min(mario.y,13*T-64);
+          mario.transformTimer=0;
+        } else if(mario.state==='super'){
+          mario.state='fire';
+        }
+        addScore(1000,mario.x,mario.y-30); sePowerup();
+      } else if(it.type==='coin'){
+        coins++; updateHUD(); addScore(100,mario.x,mario.y-30);
+      }
+    }
+  }
+  const mtx0=Math.floor(mario.x/T),mtx1=Math.floor((mario.x+mario.w-1)/T);
+  const mty0=Math.floor(mario.y/T),mty1=Math.floor((mario.y+mario.h-1)/T);
+  for(let ty=mty0;ty<=mty1;ty++){
+    for(let tx=mtx0;tx<=mtx1;tx++){
+      if(tileAt(tx,ty)===4){ map[ty][tx]=0; coins++; updateHUD(); addScore(100,tx*T,ty*T); seCoin(); }
+    }
+  }
+}
+
+function updateFireballs(){
+  for(const fb of fireballs){
+    if(!fb.alive) continue;
+    fb.vy+=GRAVITY; fb.x+=fb.vx; fb.y+=fb.vy;
+    const tx=Math.floor(fb.x/T),ty=Math.floor(fb.y/T);
+    if(isSolid(tileAt(tx,ty))){ fb.vy*=-0.65; fb.bounces++; fb.y=ty*T-fb.h; if(fb.bounces>5)fb.alive=false; }
+    if(fb.x<camera.x||fb.x>camera.x+W+200) fb.alive=false;
+    for(const e of enemies){
+      if(!e.alive) continue;
+      if(rectsOverlap(fb,e)){ fb.alive=false; e.alive=false; addScore(200,e.x,e.y); }
+    }
+  }
+}
+
+function updateParticles(){
+  for(const p of particles){ p.x+=p.vx; p.y+=p.vy; p.vy+=0.2; p.life--; }
+  for(let i=particles.length-1;i>=0;i--) if(particles[i].life<=0) particles.splice(i,1);
+  for(const ft of floatTexts){ ft.y+=ft.vy; ft.life--; }
+  for(let i=floatTexts.length-1;i>=0;i--) if(floatTexts[i].life<=0) floatTexts.splice(i,1);
+}
+
+function updateMcTimers(){
+  for(const key in mcTimers){
+    if(mcTimers[key]>0){
+      mcTimers[key]--;
+      // タイマーが切れたらマップ上のtype11ブロックを使用済み(8)に変更
+      if(mcTimers[key]===0){
+        const ty=Math.floor(key/1000);
+        const tx=key%1000;
+        if(tileAt(tx,ty)===11) map[ty][tx]=8;
+      }
+    }
+  }
+}
+
+function updateBlockAnims(){
+  for(const ba of blockAnims){
+    ba.timer--;
+    // 12frameで上昇→頂点→下降：よりスムーズなバウンド曲線
+    if(ba.timer>=9)      ba.oy=-4*(12-ba.timer);  // 上昇: 0→-12
+    else if(ba.timer>=6) ba.oy=-12;               // 頂点維持
+    else                 ba.oy=-2*ba.timer;        // 下降: -12→0
+  }
+  for(let i=blockAnims.length-1;i>=0;i--) if(blockAnims[i].timer<=0) blockAnims.splice(i,1);
+}
+
+function updateCamera(){
+  const targetX=mario.x-W*0.35;
+  camera.x=Math.max(0,Math.min(targetX,MAP_COLS*T-W));
+}
+
+function rectsOverlap(a,b){
+  return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+}
+
+// ★ FIX 1: 踏み判定の閾値を e.h*0.5 に緩和（従来は固定20pxで厳しすぎた）
+// ★ 修正済み: 位置ベースの踏み判定
+// moveEntity前のマリオの足元位置(prevBottom)と敵の上端を比較し、
+// マリオが上から踏んでいるかを判定する。
+function checkMarioEnemyCollisions(){
+  if(mario.dead||mario.invincible>0) return;
+  for(const e of enemies){
+    if(!e.alive||e.squished) continue;
+    if(!rectsOverlap(mario,e)) continue;
+
+    // 踏み判定: moveEntity前のマリオの足元が敵の上半分以内 & 下降中
+    const prevBottom = mario.prevY + mario.h;
+    const prevVy = mario.prevVy;
+    // マリオの足元が敵の上端+敵高さの75%以内にあり、かつ落下中なら踏み
+    const stomp = prevVy > 0 && prevBottom <= e.y + e.h * 0.75;
+
+    if(stomp){
+      if(e.type==='goomba'){
+        e.squished=true; e.squishTimer=20;
+        mario.vy=BOUNCE_VY;
+        addScore(100,e.x,e.y); seStomp();
+      } else if(e.type==='koopa'&&!e.shelled){
+        e.shelled=true; e.shellMoving=false; e.w=32; e.h=24;
+        e.y+=24; mario.vy=BOUNCE_VY;
+        addScore(100,e.x,e.y);
+      } else if(e.type==='koopa'&&e.shelled&&!e.shellMoving){
+        e.shellMoving=true;
+        e.shellVx=mario.x<e.x?8:-8;
+      }
+    } else {
+      if(e.type==='koopa'&&e.shelled&&e.shellMoving){ hurtMario(); return; }
+      if(!e.shelled||!e.shellMoving) hurtMario();
+    }
+  }
+}
+
+function hurtMario(){
+  if(mario.invincible>0||mario.starInvincible>0) return;
+  if(mario.state==='small'){
+    killMario();
+  } else if(mario.state==='fire'){
+    // ファイア → スーパーに戻す
+    mario.state='super';
+    mario.invincible=INVINCIBLE_FRAMES;
+  } else {
+    // スーパー → チビに戻す（Y座標を下にずらして地面めり込みを防ぐ）
+    mario.state='small';
+    mario.y += 32;
+    mario.h=32;
+    mario.invincible=INVINCIBLE_FRAMES;
+  }
+}
+
+// ─── DRAW ───
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle=SKY; ctx.fillRect(0,0,W,H);
+  drawWorld(); drawEnemies(); drawItems(); drawFireballs();
+  drawParticles(); drawMario(); drawFloatTexts();
+  // ★ FIX 1: checkMarioEnemyCollisions() をここから削除（update側へ移動済み）
+}
+
+function drawWorld(){
+  const startTx=Math.floor(camera.x/T);
+  const endTx=Math.min(MAP_COLS,startTx+Math.ceil(W/T)+2);
+  for(let ty=0;ty<MAP_ROWS;ty++){
+    for(let tx=startTx;tx<endTx;tx++){
+      const t=tileAt(tx,ty); if(t===0) continue;
+      const sx=tx*T-camera.x, sy=ty*T;
+      let extraY=0;
+      for(const ba of blockAnims) if(ba.tx===tx&&ba.ty===ty) extraY=ba.oy;
+      drawTile(t,sx,sy+extraY);
+    }
+  }
+  const poleX=207*T-camera.x;
+  if(poleX>-T&&poleX<W+T){
+    ctx.fillStyle='#888'; ctx.fillRect(poleX+8,2*T,4,11*T);
+    ctx.fillStyle='#0a0';
+    ctx.beginPath();
+    ctx.moveTo(poleX+8,2*T); ctx.lineTo(poleX+28,2*T+10); ctx.lineTo(poleX+8,2*T+20);
+    ctx.fill();
+  }
+  const castleX=209*T-camera.x;
+  if(castleX>-100&&castleX<W+100) drawCastle(castleX,9*T);
+}
+
+function drawTile(t,sx,sy){
+  switch(t){
+    case 1:
+      ctx.fillStyle='#c84c0c'; ctx.fillRect(sx,sy,T,T);
+      ctx.fillStyle='#e06820'; ctx.fillRect(sx+2,sy+2,T-4,T-4);
+      ctx.fillStyle='#f09040';
+      ctx.fillRect(sx+2,sy+2,T/2-2,T/2-2);
+      ctx.fillRect(sx+T/2+1,sy+T/2+1,T/2-3,T/2-3);
+      break;
+    case 2:
+      ctx.fillStyle='#c84c0c'; ctx.fillRect(sx,sy,T,T);
+      ctx.fillStyle='#e06820'; ctx.fillRect(sx+2,sy+2,T-4,T-4);
+      ctx.strokeStyle='#c84c0c'; ctx.lineWidth=2;
+      ctx.beginPath();
+      ctx.moveTo(sx+T/2,sy);ctx.lineTo(sx+T/2,sy+T/2);
+      ctx.moveTo(sx,sy+T/2);ctx.lineTo(sx+T,sy+T/2);
+      ctx.moveTo(sx+T/4,sy+T/2);ctx.lineTo(sx+T/4,sy+T);
+      ctx.moveTo(sx+T*3/4,sy+T/2);ctx.lineTo(sx+T*3/4,sy+T);
+      ctx.stroke();
+      break;
+    case 3:
+      // ?ブロックは16frameごとに明暗点滅
+      ctx.fillStyle=Math.floor(frame/8)%2===0?'#f0c000':'#f8d800';
+      ctx.fillRect(sx,sy,T,T);
+      ctx.fillStyle='#c89000';
+      ctx.fillRect(sx,sy,T,3);ctx.fillRect(sx,sy+T-3,T,3);
+      ctx.fillRect(sx,sy,3,T);ctx.fillRect(sx+T-3,sy,3,T);
+      ctx.fillStyle='#fff'; ctx.font='bold 20px monospace';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText('?',sx+T/2,sy+T/2+1);
+      break;
+    case 8:
+      ctx.fillStyle='#888'; ctx.fillRect(sx,sy,T,T);
+      ctx.fillStyle='#666'; ctx.fillRect(sx+2,sy+2,T-4,T-4);
+      break;
+    case 5:
+      ctx.fillStyle='#00a000'; ctx.fillRect(sx-2,sy,T+4,T);
+      ctx.fillStyle='#00c000'; ctx.fillRect(sx,sy+4,T,T-4);
+      ctx.fillStyle='#008000'; ctx.fillRect(sx-2,sy,T+4,6);
+      break;
+    case 6:
+      ctx.fillStyle='#00a000'; ctx.fillRect(sx,sy,T,T);
+      ctx.fillStyle='#00c000'; ctx.fillRect(sx+4,sy,T-8,T);
+      break;
+    case 4:
+      ctx.fillStyle='#f0c000';
+      ctx.beginPath(); ctx.ellipse(sx+T/2,sy+T/2,8,10,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#fff8';
+      ctx.beginPath(); ctx.ellipse(sx+T/2-2,sy+T/2-2,3,4,0,0,Math.PI*2); ctx.fill();
+      break;
+    case 7: // 隠しブロック（非表示）
+      break;
+    case 9: // スター隠しブロック（非表示）
+      break;
+    case 11: // マルチコインブロック（見た目はレンガと同じ）
+      ctx.fillStyle='#c84c0c'; ctx.fillRect(sx,sy,T,T);
+      ctx.fillStyle='#e06820'; ctx.fillRect(sx+2,sy+2,T-4,T-4);
+      ctx.strokeStyle='#c84c0c'; ctx.lineWidth=2;
+      ctx.beginPath();
+      ctx.moveTo(sx+T/2,sy);ctx.lineTo(sx+T/2,sy+T/2);
+      ctx.moveTo(sx,sy+T/2);ctx.lineTo(sx+T,sy+T/2);
+      ctx.moveTo(sx+T/4,sy+T/2);ctx.lineTo(sx+T/4,sy+T);
+      ctx.moveTo(sx+T*3/4,sy+T/2);ctx.lineTo(sx+T*3/4,sy+T);
+      ctx.stroke();
+      break;
+    case 10: // コイン?ブロック（見た目は?ブロックと同じ）
+      ctx.fillStyle=Math.floor(frame/8)%2===0?'#f0c000':'#f8d800';
+      ctx.fillRect(sx,sy,T,T);
+      ctx.fillStyle='#c89000';
+      ctx.fillRect(sx,sy,T,3);ctx.fillRect(sx,sy+T-3,T,3);
+      ctx.fillRect(sx,sy,3,T);ctx.fillRect(sx+T-3,sy,3,T);
+      ctx.fillStyle='#fff'; ctx.font='bold 20px monospace';
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText('?',sx+T/2,sy+T/2+1);
+      break;
+  }
+}
+
+function drawCastle(x,y){
+  ctx.fillStyle='#888'; ctx.fillRect(x,y,5*T,5*T);
+  for(let i=0;i<3;i++) ctx.fillRect(x+i*2*T,y-T,T,T);
+  ctx.fillStyle='#333';
+  ctx.fillRect(x+2*T,y+3*T,T,2*T);
+  ctx.fillRect(x+T,y+2*T,T/2,T/2);
+  ctx.fillRect(x+3*T+T/2,y+2*T,T/2,T/2);
+}
+
+function drawMario(){
+  if(mario.dead){ drawMarioSprite(mario.x-camera.x,mario.y,'small',1,false); return; }
+  if(mario.invincible>0&&Math.floor(mario.invincible/4)%2===0) return;
+  if(mario.starInvincible>0){
+    // マリオ本体を虹色で点滅
+    if(Math.floor(mario.starInvincible/3)%2===0){
+      const starColors=['#f00','#f80','#ff0','#0f0','#08f','#80f'];
+      const col=starColors[Math.floor(frame/2)%starColors.length];
+      ctx.save();
+      ctx.globalAlpha=0.55;
+      ctx.fillStyle=col;
+      ctx.fillRect(mario.x-camera.x, mario.y, mario.w, mario.h);
+      ctx.restore();
+    }
+    // 残り時間インジケーター（画面上部のバー）
+    const ratio=mario.starInvincible/1200;
+    ctx.save();
+    ctx.fillStyle='rgba(0,0,0,0.4)';
+    ctx.fillRect(0,0,W,6);
+    const starBarColors=['#f00','#f80','#ff0','#0f0','#08f','#80f'];
+    ctx.fillStyle=starBarColors[Math.floor(frame/4)%starBarColors.length];
+    ctx.fillRect(0,0,W*ratio,6);
+    ctx.restore();
+  }
+  drawMarioSprite(mario.x-camera.x,mario.y,mario.state,mario.facing,
+    mario.onGround&&Math.abs(mario.vx)>0.1, mario.skidding&&mario.onGround,
+    !mario.onGround, mario.vy);
+}
+
+function drawMarioSprite(sx,sy,state,facing,running,skidding=false,airborne=false,vy=0){
+  const h=state==='small'?32:64;
+  ctx.save();
+  // スキッド時は体が進行方向を向いたまま足だけブレーキ（逆向き描画）
+  const drawFacing = skidding ? -facing : facing;
+  if(drawFacing===-1){ ctx.translate(sx+24,sy); ctx.scale(-1,1); ctx.translate(-sx,-sy); }
+  // スキッドマーク（足元の白い線）
+  if(skidding){
+    ctx.fillStyle='rgba(255,255,200,0.85)';
+    ctx.fillRect(sx+4, sy+h-2, 16, 3);
+  }
+  ctx.fillStyle='#e00000'; ctx.fillRect(sx+4,sy,16,6);
+  ctx.fillStyle='#f4a460'; ctx.fillRect(sx+2,sy+6,20,10);
+  ctx.fillStyle='#000'; ctx.fillRect(sx+14,sy+8,4,4);
+  ctx.fillStyle='#000'; ctx.fillRect(sx+4,sy+12,16,3);
+  ctx.fillStyle=state==='fire'?'#fff':'#e00000';
+  ctx.fillRect(sx+2,sy+16,20,state==='small'?8:24);
+  ctx.fillStyle='#1060e0';
+  ctx.fillRect(sx+4,sy+(state==='small'?16:28),16,state==='small'?8:12);
+  ctx.fillStyle='#1060e0';
+  const legY=sy+h-12;
+  if(airborne && vy<-1){
+    // 上昇中：脚を大きく開く
+    ctx.fillRect(sx,legY,10,12); ctx.fillRect(sx+14,legY,10,12);
+    ctx.fillStyle='#200';
+    ctx.fillRect(sx-2,legY+8,12,6); ctx.fillRect(sx+14,legY+8,12,6);
+  } else if(airborne && vy>1){
+    // 落下中：脚を引き上げて体に近づける
+    ctx.fillRect(sx+4,legY-4,8,10); ctx.fillRect(sx+12,legY-4,8,10);
+    ctx.fillStyle='#200';
+    ctx.fillRect(sx+2,legY+4,10,6); ctx.fillRect(sx+12,legY+4,10,6);
+  } else if(running&&Math.floor(frame/6)%2===0){
+    // 走り：交互に脚を動かす
+    ctx.fillRect(sx+2,legY,10,12); ctx.fillRect(sx+14,legY-4,10,12);
+    ctx.fillStyle='#200';
+    ctx.fillRect(sx,legY+8,12,6); ctx.fillRect(sx+12,legY+8,12,6);
+  } else {
+    // 立ち・歩き
+    ctx.fillRect(sx+2,legY,10,12); ctx.fillRect(sx+14,legY,10,12);
+    ctx.fillStyle='#200';
+    ctx.fillRect(sx,legY+8,12,6); ctx.fillRect(sx+12,legY+8,12,6);
+  }
+  ctx.restore();
+}
+
+function drawEnemies(){
+  for(const e of enemies){
+    if(!e.alive) continue;
+    const sx=e.x-camera.x, sy=e.y;
+    ctx.save();
+    if(e.type==='goomba'){
+      if(e.squished){
+        ctx.fillStyle='#8b4513'; ctx.fillRect(sx,sy+e.h-8,e.w,8);
+        ctx.fillStyle='#a0522d'; ctx.fillRect(sx+4,sy+e.h-6,e.w-8,4);
+      } else {
+        ctx.fillStyle='#8b4513'; ctx.fillRect(sx,sy,e.w,e.h);
+        ctx.fillStyle='#fff';
+        ctx.fillRect(sx+4,sy+8,8,8); ctx.fillRect(sx+20,sy+8,8,8);
+        ctx.fillStyle='#000';
+        ctx.fillRect(sx+6,sy+10,5,5); ctx.fillRect(sx+21,sy+10,5,5);
+        ctx.fillRect(sx,sy+e.h-8,12,8); ctx.fillRect(sx+e.w-12,sy+e.h-8,12,8);
+        ctx.fillRect(sx+4,sy+6,8,3); ctx.fillRect(sx+20,sy+6,8,3);
+      }
+    } else if(e.type==='koopa'){
+      if(e.shelled){
+        ctx.fillStyle='#00a000'; ctx.fillRect(sx,sy,e.w,e.h);
+        ctx.fillStyle='#00c000'; ctx.fillRect(sx+4,sy+4,e.w-8,e.h-8);
+        ctx.fillStyle='#00e000';
+        ctx.beginPath(); ctx.arc(sx+e.w/2,sy+e.h/2,10,0,Math.PI*2); ctx.fill();
+      } else {
+        ctx.save();
+        if(e.facing===-1){ctx.translate(sx+e.w,sy);ctx.scale(-1,1);ctx.translate(-sx,-sy);}
+        ctx.fillStyle='#00a000'; ctx.fillRect(sx+4,sy+16,e.w-8,e.h-16);
+        ctx.fillStyle='#f4e04c'; ctx.fillRect(sx+2,sy,e.w-4,18);
+        ctx.fillStyle='#fff'; ctx.fillRect(sx+14,sy+4,8,8);
+        ctx.fillStyle='#000'; ctx.fillRect(sx+16,sy+6,5,5);
+        ctx.fillStyle='#e08000'; ctx.fillRect(sx+18,sy+10,8,4);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+}
+
+function drawItems(){
+  for(const it of items){
+    if(!it.alive) continue;
+    const sx=it.x-camera.x, sy=it.y;
+    if(it.type==='mushroom'){
+      ctx.fillStyle='#e00';
+      ctx.beginPath(); ctx.arc(sx+T/2,sy+T/2,T/2,Math.PI,0); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.fillRect(sx+4,sy+T/2,T-8,T/2);
+      ctx.beginPath(); ctx.arc(sx+10,sy+12,5,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx+T-10,sy+12,5,0,Math.PI*2); ctx.fill();
+    } else if(it.type==='star'){
+      // 回転する★（frameで回転）
+      ctx.save();
+      ctx.translate(sx+T/2, sy+T/2);
+      ctx.rotate(frame*0.08);
+      ctx.fillStyle='#ff0';
+      for(let i=0;i<5;i++){
+        ctx.rotate(Math.PI*2/5);
+        ctx.beginPath();
+        ctx.moveTo(0,-12);
+        ctx.lineTo(3,-5); ctx.lineTo(11,-5);
+        ctx.lineTo(5,2); ctx.lineTo(7,10);
+        ctx.lineTo(0,6); ctx.lineTo(-7,10);
+        ctx.lineTo(-5,2); ctx.lineTo(-11,-5);
+        ctx.lineTo(-3,-5);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    } else if(it.type==='fireflower'){
+      // 茎
+      ctx.fillStyle='#00a000'; ctx.fillRect(sx+T/2-2,sy+T/2,4,T/2);
+      // 花びら（赤・オレンジ交互に4枚）
+      const colors=['#e00','#f80','#e00','#f80'];
+      const offsets=[[0,-1],[1,0],[0,1],[-1,0]];
+      for(let i=0;i<4;i++){
+        ctx.fillStyle=colors[i];
+        ctx.beginPath();
+        ctx.arc(sx+T/2+offsets[i][0]*9,sy+T/2-4+offsets[i][1]*9,7,0,Math.PI*2);
+        ctx.fill();
+      }
+      // 中心
+      ctx.fillStyle='#ff0';
+      ctx.beginPath(); ctx.arc(sx+T/2,sy+T/2-4,5,0,Math.PI*2); ctx.fill();
+    } else if(it.type==='coin'){
+      ctx.fillStyle='#f0c000';
+      ctx.beginPath(); ctx.ellipse(sx+T/2,sy+T/2,8,12,0,0,Math.PI*2); ctx.fill();
+    }
+  }
+}
+
+function drawFireballs(){
+  for(const fb of fireballs){
+    if(!fb.alive) continue;
+    const sx=fb.x-camera.x;
+    ctx.fillStyle='#f80'; ctx.beginPath(); ctx.arc(sx,fb.y,6,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#ff0'; ctx.beginPath(); ctx.arc(sx,fb.y,3,0,Math.PI*2); ctx.fill();
+  }
+}
+
+function drawParticles(){
+  for(const p of particles){
+    ctx.fillStyle=p.col; ctx.fillRect(p.x-camera.x-3,p.y-3,6,6);
+  }
+}
+
+function drawFloatTexts(){
+  for(const ft of floatTexts){
+    ctx.fillStyle=`rgba(255,255,80,${ft.life/60})`;
+    ctx.font='bold 14px monospace'; ctx.textAlign='center';
+    ctx.fillText(ft.text,ft.x-camera.x,ft.y);
+  }
+}
+
+function updateHUD(){
+  document.getElementById('score').textContent=String(score).padStart(6,'0');
+  document.getElementById('coins').textContent=String(coins).padStart(2,'0');
+  document.getElementById('timer').textContent=timer;
+  document.getElementById('lives').textContent=lives;
+}
+
+function showGoal(){
+  const ov=document.getElementById('overlay'); ov.style.display='flex';
+  ov.innerHTML=`<h1>COURSE CLEAR!</h1><p style="font-size:18px;color:#ff0;margin:10px 0;">SCORE: ${String(score).padStart(6,'0')}</p><p>スペースキーでリスタート</p>`;
+  // once:true で累積防止。startGame前にkeysをリセットしてジャンプ誤発動を防ぐ
+  document.addEventListener('keydown', function handler(e){
+    if(e.code==='Space'||e.code==='KeyZ'){
+      Object.keys(keys).forEach(k=>keys[k]=false); // 全キー状態リセット
+      startGame();
+    }
+  }, {once:true});
+}
+
+function showGameOver(){
+  const ov=document.getElementById('overlay'); ov.style.display='flex';
+  ov.innerHTML=`<h1 style="color:#e00;">GAME OVER</h1><p style="margin:10px 0;color:#f90;">SCORE: ${String(score).padStart(6,'0')}</p><button class="start-btn" onclick="startGame()">もう一度</button>`;
+}
+
+// ─── AUDIO (Web Audio API) ───
+let audioCtx=null;
+function getAudio(){
+  if(!audioCtx) audioCtx=new(window.AudioContext||window.webkitAudioContext)();
+  return audioCtx;
+}
+function beep(freq,dur,type='square',vol=0.15,delay=0){
+  try{
+    const ac=getAudio();
+    const o=ac.createOscillator(), g=ac.createGain();
+    o.connect(g); g.connect(ac.destination);
+    o.type=type; o.frequency.setValueAtTime(freq,ac.currentTime+delay);
+    g.gain.setValueAtTime(vol,ac.currentTime+delay);
+    g.gain.exponentialRampToValueAtTime(0.001,ac.currentTime+delay+dur);
+    o.start(ac.currentTime+delay); o.stop(ac.currentTime+delay+dur+0.01);
+  }catch(e){}
+}
+function seJump(){ beep(300,0.08,'square',0.2); beep(500,0.1,'square',0.15,0.05); }
+function seCoin(){ beep(988,0.05,'sine',0.2); beep(1319,0.15,'sine',0.2,0.05); }
+function seKick(){ beep(150,0.1,'square',0.25); }
+function sePowerup(){ [523,659,784,1047].forEach((f,i)=>beep(f,0.1,'sine',0.2,i*0.08)); }
+function seDead(){ [440,370,330,220].forEach((f,i)=>beep(f,0.15,'square',0.2,i*0.1)); }
+function seStomp(){ beep(200,0.05,'square',0.3); beep(100,0.1,'square',0.2,0.04); }
+function seFireball(){ beep(800,0.03,'sawtooth',0.1); beep(400,0.08,'sawtooth',0.1,0.03); }
+function seGoal(){ [523,659,784,659,784,880,784].forEach((f,i)=>beep(f,0.15,'sine',0.25,i*0.12)); }
+
+// BGM：グラウンドテーマ（簡易版）
+let bgmPlaying=false, bgmInterval=null;
+const BGM_NOTES=[
+  659,659,0,659,0,523,659,0,784,0,0,392,
+  523,0,0,392,0,0,330,0,0,440,0,494,0,466,440,0,
+  392,659,784,880,0,698,784,0,659,0,523,587,494,
+  523,0,0,392,0,0,330,0,0,440,0,494,0,466,440,0,
+];
+let bgmIdx=0;
+function startBGM(){
+  if(bgmPlaying) return;
+  bgmPlaying=true; bgmIdx=0;
+  bgmInterval=setInterval(()=>{
+    if(gameState!=='play'){return;}
+    const f=BGM_NOTES[bgmIdx%BGM_NOTES.length];
+    if(f>0) beep(f,0.12,'square',0.12);
+    bgmIdx++;
+  },130);
+}
+function stopBGM(){
+  bgmPlaying=false;
+  if(bgmInterval){clearInterval(bgmInterval);bgmInterval=null;}
+}
+
+if(/Mobi|Android/i.test(navigator.userAgent)){
+  document.getElementById('touchControls').style.display='flex';
+}
+</script>
+</body>
+</html>
